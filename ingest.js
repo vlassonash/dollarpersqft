@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 /**
- * ingest.js — nightly bulk pull of active sale listings into listings.json
+ * ingest.js — scheduled bulk pull of active sale listings into listings.json
  *
  * WHY BULK, NOT PER-USER:
  * RentCast bills per request. If the site called the API on every visitor
  * search, 400 daily users × 8 searches = ~96,000 requests/month. On the
  * Growth plan that's 5,000 included and 91,000 overage at $0.03 = ~$2,700/mo.
  *
- * Pulling the whole target market once a night is ~10-15 requests/day,
- * roughly 400/month, which sits inside the $74 Foundation plan. Visitors
+ * Pulling the whole target market four times a month is ~9 requests a run,
+ * roughly 36/month, which sits inside the free 50-request plan. Visitors
  * then search a static JSON file your host serves for free.
  *
  * You also NEED the full market locally anyway — peer-group baselines are
@@ -31,7 +31,7 @@ if (!API_KEY) {
 
 /* ---------------------------------------------------------------
    TARGET MARKET
-   Keep this tight. Every city added costs requests every night.
+   Keep this tight. Every city added costs requests every run.
    --------------------------------------------------------------- */
 const MARKET = {
   state: "TN",
@@ -54,6 +54,11 @@ const BASE = "https://api.rentcast.io/v1/listings/sale";
 const PAGE = 500;        // API max per response
 const MAX_PAGES = 6;     // hard stop so a bad query can't run up a bill
 
+// Hard spending cap. The free RentCast plan includes 50 requests a month and
+// charges $0.20 for each one after that. A normal run uses about 9; four
+// scheduled runs a month at this cap can never exceed 48.
+const MAX_REQUESTS_PER_RUN = 12;
+
 let requestCount = 0;
 
 async function fetchCity(city) {
@@ -67,12 +72,17 @@ async function fetchCity(city) {
     url.searchParams.set("limit", String(PAGE));
     url.searchParams.set("offset", String(page * PAGE));
 
+    if (requestCount >= MAX_REQUESTS_PER_RUN) {
+      throw new Error(`Hit the cap of ${MAX_REQUESTS_PER_RUN} requests per run. Stopping to avoid overage fees.`);
+    }
+
     const res = await fetch(url, { headers: { "X-Api-Key": API_KEY } });
     requestCount++;
 
     if (!res.ok) {
-      console.error(`  ${city}: HTTP ${res.status} — ${await res.text()}`);
-      break;
+      // Stop the whole run. Carrying on would publish an empty or partial
+      // market over good data. 401 usually means a RentCast billing problem.
+      throw new Error(`${city}: HTTP ${res.status} — ${await res.text()}`);
     }
 
     const batch = await res.json();
@@ -163,6 +173,13 @@ async function main() {
 
   const clean = trimOutliers(rows);
 
+  // Never replace good data with an empty or suspiciously small file.
+  let previous = 0;
+  try { previous = JSON.parse(fs.readFileSync("listings.json", "utf8")).count || 0; } catch {}
+  if (clean.length === 0 || clean.length < previous * 0.5) {
+    throw new Error(`Only ${clean.length} listings (previously ${previous}). Keeping the existing listings.json.`);
+  }
+
   const payload = {
     generatedAt: new Date().toISOString(),
     market: MARKET.cities.join(", ") + ", " + MARKET.state,
@@ -174,7 +191,7 @@ async function main() {
 
   console.log(`\nWrote listings.json — ${clean.length} listings`);
   console.log(`API requests used: ${requestCount}`);
-  console.log(`Projected monthly: ~${requestCount * 30} requests`);
+  console.log(`Projected monthly: ~${requestCount * 4} requests (4 scheduled runs)`);
 }
 
 main().catch(e => { console.error(e); process.exit(1); });

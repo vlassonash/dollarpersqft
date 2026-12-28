@@ -1,11 +1,11 @@
 # .github/workflows/refresh.yml
-# Free nightly refresh. Commits listings.json back to the repo; your static
+# Free refresh, four times a month (keeps RentCast inside its free 50 requests). Commits listings.json back to the repo; your static
 # host redeploys automatically. No server, no database, no hosting bill.
 name: Refresh listings
 
 on:
   schedule:
-    - cron: "0 9 * * *"      # 09:00 UTC ≈ 4am Central
+    - cron: "0 9 1,8,15,22 * *"   # 1st, 8th, 15th, 22nd at 09:00 UTC
   workflow_dispatch:          # lets you trigger it by hand
 
 jobs:
